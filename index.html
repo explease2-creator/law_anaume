@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>法学 ユニバーサル暗記 SYSTEM v27.2</title>
+<title>法学 ユニバーサル暗記 SYSTEM v27.3</title>
 
 <style>
 /* 🌿 기본 테마 (HAN - 나무위키 그린) */
@@ -735,7 +735,7 @@ hr.quote-hr { border: 0; border-top: 1px solid #c0c0c0; margin: 6px 0; }
 </div>
 
 <div class="top-bar">
-    <div class="top-title" id="appMainTitle">🌿 法学 ユニバーサル暗記 SYSTEM v27.2</div>
+    <div class="top-title" id="appMainTitle">🌿 法学 ユニバーサル暗記 SYSTEM v27.3</div>
     <div class="user-tab">
         <button class="btn-user active" data-user="han">👤 HAN</button>
         <button class="btn-user" data-user="ume">👤 UME</button>
@@ -957,8 +957,11 @@ let oxSelectedAns = "O";
 let editOxSelectedAns = "O";
 let oxUserAnswers = {};
 
+const NO_TAG_VALUE = "__NO_TAG__";
+
 function getCircNum(index) { return `(${index + 1})`; }
 function getAppMode(cat) { return (cat === "ox") ? "ox" : (cat === "definition" ? "def" : "slot"); }
+function getCleanTags(q) { return (q && Array.isArray(q.tags)) ? q.tags.filter(t => t && t.trim() !== "") : []; }
 
 /* ================= 🗂️ 통합 분할 DB 경로 (study_v2/{bucketKey}/items/{docId}) ================= */
 function getBucketKey(user, subject, category) {
@@ -1067,7 +1070,7 @@ async function runFullMigration() {
         await setDoc(doc(dbInstance, "study_v2", "_migration_meta"), {
             migratedAt: Date.now(),
             totalMigrated: totalQuestionsMigrated,
-            version: "v27.2"
+            version: "v27.3"
         });
 
         statusEl.textContent = `移行完了！合計 ${totalQuestionsMigrated}問を新DBへコピーしました。`;
@@ -1123,11 +1126,11 @@ function updateUIContext() {
 
     if (currentUser === "ume") {
         document.body.classList.add("theme-ume");
-        document.getElementById("appMainTitle").textContent = "🌸 法学 ユニバーサル暗記 SYSTEM v27.2";
+        document.getElementById("appMainTitle").textContent = "🌸 法学 ユニバーサル暗記 SYSTEM v27.3";
         document.getElementById("personalHeader").textContent = "👤 UME";
     } else {
         document.body.classList.remove("theme-ume");
-        document.getElementById("appMainTitle").textContent = "🌿 法学 ユニバーサル暗記 SYSTEM v27.2";
+        document.getElementById("appMainTitle").textContent = "🌿 法学 ユニバーサル暗記 SYSTEM v27.3";
         document.getElementById("personalHeader").textContent = "👤 HAN";
     }
 
@@ -1187,7 +1190,7 @@ function refreshDropdowns() {
     renderTagSelect();
 }
 
-/* ================= 🌳 중첩 트리 스택(Nested Tree Stack) 서식 파서 (v27.2) ================= */
+/* ================= 🌳 중첩 트리 스택(Nested Tree Stack) 서식 파서 (v27.3) ================= */
 function formatText(str) {
     if (!str) return "";
     
@@ -1720,7 +1723,7 @@ function renderDB() {
     document.getElementById("dbView").innerHTML = html;
 }
 
-/* ================= 시험 모드 (강의 선택 → 하위 태그 연동 필터) ================= */
+/* ================= 시험 모드 (강의 선택 → 하위 태그 연동 필터 + タグなし) ================= */
 function renderCaseSelect() {
     const select = document.getElementById("caseSelect");
     const prevVal = select.value;
@@ -1738,30 +1741,35 @@ function renderTagSelect() {
     const select = document.getElementById("tagSelect");
     const prevVal = select.value;
 
-    // 선택된 강의 범위 내의 문제들만 대상으로 태그 집계
     const scopedPool = caseSel === "all"
         ? db.filter(q => q)
         : db.filter(q => q && (q.caseName || "未分類") === caseSel);
 
     let tagCounts = {};
+    let noTagCount = 0;
     scopedPool.forEach(q => {
-        (q.tags || []).forEach(t => { tagCounts[t] = (tagCounts[t] || 0) + 1; });
+        const tags = getCleanTags(q);
+        if (tags.length === 0) {
+            noTagCount++;
+        } else {
+            tags.forEach(t => { tagCounts[t] = (tagCounts[t] || 0) + 1; });
+        }
     });
 
     let html = `<option value="all">🌐 すべてのタグ (${scopedPool.length}問)</option>`;
+    html += `<option value="${NO_TAG_VALUE}">🏷️ タグなし (${noTagCount}問)</option>`;
     Object.keys(tagCounts).sort((a, b) => a.localeCompare(b, 'ja')).forEach(t => {
         html += `<option value="${t}">#${t} (${tagCounts[t]}問)</option>`;
     });
     select.innerHTML = html;
 
-    if (prevVal && (prevVal === "all" || tagCounts[prevVal])) {
+    if (prevVal && (prevVal === "all" || prevVal === NO_TAG_VALUE || tagCounts[prevVal])) {
         select.value = prevVal;
     } else {
         select.value = "all";
     }
 }
 
-// 강의를 바꿀 때마다 아래 태그 목록을 즉시 연동 갱신
 document.getElementById("caseSelect").addEventListener("change", () => {
     renderTagSelect();
 });
@@ -1802,12 +1810,16 @@ document.getElementById("btnStartExam").addEventListener("click", () => {
         ? db.filter(q => q)
         : db.filter(q => q && (q.caseName || "未分類") === caseSel);
 
-    if (tagSel !== "all") {
-        pool = pool.filter(q => q.tags && q.tags.includes(tagSel));
+    if (tagSel === NO_TAG_VALUE) {
+        pool = pool.filter(q => getCleanTags(q).length === 0);
+    } else if (tagSel !== "all") {
+        pool = pool.filter(q => getCleanTags(q).includes(tagSel));
     }
 
     const caseLabel = caseSel === "all" ? "全体講義" : caseSel;
-    const label = tagSel === "all" ? caseLabel : `${caseLabel} / #${tagSel}`;
+    const label = tagSel === "all"
+        ? caseLabel
+        : (tagSel === NO_TAG_VALUE ? `${caseLabel} / タグなし` : `${caseLabel} / #${tagSel}`);
     startTest(pool, label);
 });
 
